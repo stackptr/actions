@@ -127,6 +127,14 @@ jobs:
           # The app has no Checks permission; the job's token reads them
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.create-pr.outputs.pull-request-number }}
+      # Installation tokens expire after an hour, and the wait above can take
+      # longer, so the merge mints its own.
+      - if: ${{ steps.create-pr.outputs.pull-request-number }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: merge-token
+        with:
+          client-id: ${{ vars.UPDATER_CLIENT_ID }}
+          private-key: ${{ secrets.UPDATER_PRIVATE_KEY }}
       - if: ${{ steps.create-pr.outputs.pull-request-number }}
         name: Merge
         # --admin sends the merge despite the PR showing as blocked; without it
@@ -134,6 +142,6 @@ jobs:
         # approval ruleset only; the CI ruleset has no bypass and still applies.
         run: gh pr merge "$PR" --squash --admin --match-head-commit "$SHA"
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.merge-token.outputs.token }}
           PR: ${{ steps.create-pr.outputs.pull-request-number }}
           SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}

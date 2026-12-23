@@ -28,19 +28,40 @@ jobs:
           exit 1
         fi
 
+  # GitHub sometimes has no macOS runner free and cancels the job after 15
+  # minutes, which blocks the merge, so action-macos runs only for changes
+  # that can affect it. This is a job of its own, not a step in check, so the
+  # skipped check is reported before check finishes: update-flake.yml merges
+  # as soon as every required check it can see has passed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        # HEAD is a PR's merge commit or main's latest; HEAD^1 is its base
+        fetch-depth: 2
+    - id: changes
+      run: |
+        if git diff --quiet HEAD^1 HEAD -- slack-notify .github/workflows/ci.yml; then
+          macos=false
+          echo "::notice::Skipping macOS: neither slack-notify nor ci.yml changed"
+        else
+          macos=true
+        fi
+        echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
   # Runs the action itself on a real runner and event, in dry-run mode, to
   # cover what the fixtures can't: action.yml wiring, the runner's bash and a
   # real event payload (this PR's title may contain anything).
-  action:
-    runs-on: ${{ matrix.runner }}
-    permissions:
+  action-ubuntu:
+    name: action (ubuntu-latest)
+    runs-on: ubuntu-latest
+    permissions: &action-permissions
       contents: read
       actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, macos-latest]
-    steps:
+    steps: &action-steps
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
     - id: notify
       uses: ./slack-notify
@@ -49,7 +70,7 @@ jobs:
         status: failure
         failed-jobs: true
         fields: |
-          Runner: ${{ matrix.runner }}
+          Runner: ${{ runner.os }}
         dry-run: true
     - name: Check the payload
       env:
@@ -59,4 +80,15 @@ jobs:
         printf '%s' "$PAYLOAD" | jq -e '
           (.text | startswith(":x: ")) and
           (.attachments[0].blocks[0].fields | map(.text) | any(startswith("*Failed*"))) and
-          (.attachments[0].blocks[0].fields | map(.text) | any(. == "*Runner*\n${{ matrix.runner }}"))'
+          (.attachments[0].blocks[0].fields | map(.text) | any(. == "*Runner*\n${{ runner.os }}"))'
+
+  # Both action jobs are required checks, and a skipped one passes. Not a
+  # matrix with action-ubuntu: a matrix job skipped by `if` never expands, so
+  # it wouldn't report this name. Runs if `changes` itself fails.
+  action-macos:
+    name: action (macos-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
+    runs-on: macos-latest
+    permissions: *action-permissions
+    steps: *action-steps

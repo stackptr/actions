@@ -109,6 +109,39 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           author: ${{ env.BOT_NAME }} <${{ env.BOT_EMAIL }}>
           committer: ${{ env.BOT_NAME }} <${{ env.BOT_EMAIL }}>
+      # A PR this run left unchanged keeps its old checks. If a required one
+      # failed or was cancelled (GitHub had no macOS runner free, say), every
+      # run would fail on it until the lock or the base branch changed. So
+      # replace the head commit with a copy, which starts CI again. Rerunning
+      # the checks would need every caller to grant Actions write.
+      - if: ${{ steps.create-pr.outputs.pull-request-number && steps.create-pr.outputs.pull-request-operation == 'none' }}
+        name: Restart CI if a required check failed
+        id: restart
+        run: |
+          failed=$(gh pr checks "$PR" --required --json name,bucket \
+            --jq '[.[] | select(.bucket == "fail" or .bucket == "cancel").name] | join(", ")') || failed=""
+          [ -n "$failed" ] || exit 0
+          echo "::notice::Restarting CI on #$PR, whose last run didn't pass: $failed"
+          export GH_TOKEN="$APP_TOKEN"
+          new=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SHA" \
+            --jq '{message, tree: .tree.sha, parents: [.parents[].sha]}' |
+            gh api "repos/$GITHUB_REPOSITORY/git/commits" --input - --jq .sha)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$new" -F force=true --silent
+          echo "sha=$new" >> "$GITHUB_OUTPUT"
+          # Until the PR shows the new commit, the wait below would read the
+          # old one's checks
+          for _ in $(seq 12); do
+            [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" != "$new" ] || break
+            sleep 5
+          done
+        env:
+          # As below, the job's token reads the checks; the app's pushes, so
+          # that CI starts
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ steps.create-pr.outputs.pull-request-number }}
+          BRANCH: ${{ steps.create-pr.outputs.pull-request-branch }}
+          SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}
       # Auto-merge waits for the approval the app may skip, so wait for the
       # required checks here and merge directly. The app can skip only the
       # approval ruleset; the CI ruleset still applies to the merge.
@@ -144,4 +177,4 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.merge-token.outputs.token }}
           PR: ${{ steps.create-pr.outputs.pull-request-number }}
-          SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}
+          SHA: ${{ steps.restart.outputs.sha || steps.create-pr.outputs.pull-request-head-sha }}

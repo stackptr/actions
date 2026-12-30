@@ -146,7 +146,7 @@ jobs:
 |---|---|---|
 | `flake-inputs` | | Inputs to update, separated by spaces or commas. Blank updates every input on `gh/update-flake`; otherwise each name is checked against `flake.lock` (an unknown one fails the run) and the PR comes from `gh/update-flake-<run id>`, so neither the daily run nor another partial update overwrites it. |
 
-The PR is titled `chore: update flake inputs` (or `chore: update <inputs>`), with `nix flake update`'s commit message as its body, and squash-merged with `--match-head-commit`. If nothing changed, no PR is opened. A failing required check fails the run and leaves the PR open.
+The PR is titled `chore: update flake inputs` (or `chore: update <inputs>`), with `nix flake update`'s commit message as its body, and squash-merged with `--match-head-commit`. If nothing changed, no PR is opened. A failing required check fails the run and leaves the PR open; if the next run has nothing new to push, it restarts the PR's CI.
 
 ## Development
 
